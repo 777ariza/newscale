@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calculadora de Escala de Pago</title>
+  <style>
+    :root {
+      --bg: #0e3a67;
+      --card: #113e73;
+      --muted: #8fb3d9;
+      --white: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      background: linear-gradient(180deg, #135b97 0%, #0e3a67 100%);
+      color: var(--white);
+      padding: 32px 16px 48px;
+    }
+    .container { max-width: 980px; margin: 0 auto; }
+    h1 { margin: 0 0 12px; font-size: clamp(24px, 4vw, 38px); letter-spacing: .5px; }
+    p.lead { margin-top: 0; color: var(--muted); }
+    .card {
+      background: rgba(255,255,255,.07);
+      border: 1px solid rgba(255,255,255,.1);
+      border-radius: 14px; padding: 20px; backdrop-filter: blur(3px);
+    }
+    .row { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    @media (min-width: 940px) { .row { grid-template-columns: 1.2fr .8fr; } }
+    label { display:block; font-weight:600; margin-bottom:6px; }
+    input[type="number"]{
+      width:100%; padding:12px 14px; border:1px solid rgba(255,255,255,.25);
+      border-radius:10px; background:rgba(255,255,255,.08); color:var(--white); font-size:16px; outline:none;
+    }
+    .hint{ color:var(--muted); font-size:14px; margin-top:6px; }
+    .kpis{ display:grid; gap:10px; grid-template-columns: 1fr 1fr; margin-top:18px; }
+    .kpi{ background: rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.1); border-radius:12px; padding:14px; text-align:center; }
+    .kpi .label{ color:var(--muted); font-size:13px; }
+    .kpi .value{ font-weight:800; font-size:22px; margin-top:6px; }
+    table{ width:100%; border-collapse:collapse; margin-top:12px; }
+    th,td{ text-align:right; padding:10px 8px; border-bottom:1px solid rgba(255,255,255,.12); font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child{ text-align:left; }
+    tbody tr:last-child td{ border-bottom:none; }
+    .footer{ margin-top:16px; color:var(--muted); font-size:13px; }
+    .badge{ display:inline-block; padding:4px 8px; border-radius:999px; border:1px solid rgba(255,255,255,.24); font-size:12px; color:var(--muted); }
+    .slogan {
+      margin-top: 40px;
+      text-align: center;
+      font-size: 28px;
+      font-weight: bold;
+      letter-spacing: 1.5px;
+      color: #ff1a1a;
+      text-shadow: 2px 2px 6px rgba(0,0,0,0.7);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Calculadora de escala de pago</h1>
+    <p class="lead">Ingresa tus créditos y obtén el desglose tramo por tramo, ganancias y <strong>tasa efectiva</strong>. (10 créditos = 1&nbsp;USD)</p>
+
+    <div class="row">
+      <div class="card">
+        <label for="credits">Créditos</label>
+        <input id="credits" type="number" min="0" step="1" placeholder="Ej.: 40000" autofocus>
+        <div class="hint">Las tasas son progresivas por tramos.</div>
+
+        <div class="kpis">
+          <div class="kpi">
+            <div class="label">Ganancia total (USD)</div>
+            <div id="totalUSD" class="value">$0.00</div>
+          </div>
+          <div class="kpi">
+            <div class="label">Tasa efectiva</div>
+            <div id="effectiveRate" class="value">0%</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>Tabla de tramos</strong>
+          <span class="badge">Actualizada</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Tramo</th>
+              <th>Créditos en tramo</th>
+              <th>Tasa</th>
+              <th>Ganancia (créditos)</th>
+              <th>Ganancia (USD)</th>
+            </tr>
+          </thead>
+          <tbody id="breakdown"></tbody>
+        </table>
+        <div class="footer">Si superas el último tramo, el excedente usa la tasa más alta.</div>
+      </div>
+    </div>
+
+    <div class="slogan">
+      CW MODELS SIEMPRE EXITOS!!!
+    </div>
+  </div>
+
+  <script>
+  const brackets = [
+    { to: 15000, rate: 0.30 },
+    { to: 30000, rate: 0.35 },
+    { to: 60000, rate: 0.40 },
+    { to: 120000, rate: 0.45 },
+    { to: 250000, rate: 0.50 },
+    { to: 500000, rate: 0.55 },
+    { to: 1000000, rate: 0.60 },
+    { to: Infinity, rate: 0.70 },
+  ];
+
+  const fmt = new Intl.NumberFormat('es-ES');
+  const fmtUSD = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'USD' });
+
+  function calculate(creditsInput) {
+    const credits = Math.max(0, Math.floor(Number(creditsInput) || 0));
+    let remaining = credits;
+    let previous = 0;
+    let totalEarnedCredits = 0;
+    const rows = [];
+
+    for (const [i, b] of brackets.entries()) {
+      if (remaining <= 0) break;
+      const upperBound = b.to === Infinity ? Infinity : b.to;
+      const span = Math.min(remaining, (upperBound === Infinity ? remaining : upperBound - previous));
+      if (span <= 0) { previous = upperBound; continue; }
+
+      const earned = Math.round(span * b.rate);
+      totalEarnedCredits += earned;
+
+      rows.push({
+        label: upperBound === Infinity ? `${fmt.format(previous + 1)}+` : `${fmt.format(previous + 1)} - ${fmt.format(upperBound)}`,
+        span,
+        rate: b.rate,
+        earnedCredits: earned,
+        earnedUSD: earned / 10
+      });
+      remaining -= span;
+      previous = upperBound;
+    }
+
+    const totalUSD = totalEarnedCredits / 10;
+    const effectiveRate = credits > 0 ? (totalEarnedCredits / credits) : 0;
+
+    return { rows, totalUSD, credits, effectiveRate };
+  }
+
+  function render(result) {
+    document.getElementById('totalUSD').textContent = fmtUSD.format(result.totalUSD);
+    const effPct = (result.effectiveRate * 100).toFixed(2) + '%';
+    document.getElementById('effectiveRate').textContent = effPct;
+
+    const tbody = document.getElementById('breakdown');
+    tbody.innerHTML = '';
+
+    if (result.rows.length === 0) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="5" style="text-align:center;color:#8fb3d9">Sin datos</td>`;
+      tbody.appendChild(tr);
+      return;
+    }
+
+    result.rows.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${r.label}</td>
+        <td>${fmt.format(r.span)}</td>
+        <td>${Math.round(r.rate * 100)}%</td>
+        <td>${fmt.format(r.earnedCredits)}</td>
+        <td>${fmtUSD.format(r.earnedUSD)}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  const input = document.getElementById('credits');
+  const initial = calculate(input.value);
+  render(initial);
+
+  input.addEventListener('input', () => {
+    const res = calculate(input.value);
+    render(res);
+  });
+  </script>
+</body>
+</html>
